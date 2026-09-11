@@ -1,0 +1,131 @@
+= mk/
+
+Make fragments shared by projects that use this layer.  Included from a
+project's top-level `Makefile`, typically together with `defs.mk`.
+
+== bitbake_setup.mk
+
+Wraps the https://git.yoctoproject.org/bitbake[`bitbake-setup`] tool to
+initialize and update a `bitbake` build directory from a declarative JSON
+configuration (`*.conf.json`), instead of hand-rolled `TEMPLATECONF` /
+`bblayers.conf` setups.
+
+The configuration file is passed through `jq` before being handed to
+`bitbake-setup`, so that layer/config fragments provided by this repository
+(`de.sigma-chemnitz.core/*`) and by "foreign" layers/projects can be injected
+without having to duplicate them in every project's `*.conf.json`.
+
+=== Enabling
+
+The fragment is a no-op unless `BITBAKE_SETUP_CONF` is set to an existing
+`bitbake-setup` JSON config file:
+
+[source,make]
+----
+BITBAKE_SETUP_CONF    = ${top_bspdir}/my-project.conf.json
+BITBAKE_SETUP_VARIANT = my-variant
+
+include ${META_SIGMA_DIR}/mk/bitbake_setup.mk
+include ${META_SIGMA_DIR}/mk/defs.mk
+----
+
+Include `bitbake_setup.mk` _before_ `defs.mk`: it redefines `top_builddir`
+to point into the generated build tree, and it contributes extra
+prerequisites to the `clean:`/`info:` targets that `defs.mk` defines.
+
+=== Targets
+
+* `bitbake-setup-init`  — runs `bitbake-setup init` for
+  `${BITBAKE_SETUP_VARIANT}`, using the filtered config.
+* `bitbake-setup-update` — runs `bitbake-setup update` for the same setup
+  directory (e.g. to pull layer updates).
+* `bitbake-setup-clean` / `clean` — removes `${BITBAKE_SETUP_BUILDS_DIR}`.
+* `bitbake-setup-info` / `info` — prints the effective `CONF` and `VARIANT`.
+
+Progress is tracked with stamp files under
+`${BITBAKE_SETUP_BUILDS_DIR}/.tmp/`, so `init`/`update` only re-run when the
+config file or any included makefile changes.
+
+=== Relevant variables
+
+[%header,cols="1,3"]
+|===
+|Variable |Purpose
+
+|`BITBAKE_SETUP_CONF`
+|`bitbake-setup` JSON config file (must be set to enable this fragment)
+
+|`BITBAKE_SETUP_VARIANT`
+|configuration/variant name; defaults to `${MACHINE}`
+
+|`BITBAKE_SETUP_BUILDS_DIR`
+|root of the generated build tree; defaults to `${top_srcdir}/bitbake-builds`
+
+|`BITBAKE_SETUP_SETTINGS`
+|global arguments for `bitbake-setup init`; places the setup into `BITBAKE_SETUP_BUILDS_DIR`
+
+|`BITBAKE_SETUP_FRAGMENTS`
+|list of `oe-fragments` (see `conf/fragments/`) merged into every configuration
+
+|`BITBAKE_SETUP_FOREIGN_LAYERS`
+|extra `bb-layers` merged in for projects without their own `de.sigma-chemnitz.*` layer setup
+
+|`BITBAKE_SETUP_INIT_ARGS`
+|extra arguments for `bitbake-setup init` (default: `--non-interactive`)
+
+|`BITBAKE_SETUP_INIT_CHOICES`
+|positional `init` choices, e.g. `'<cfg>/distro/<name>' '<cfg>/machine/<name>'`
+
+|`BITBAKE_SETUP_UPDATE_ARGS`
+|extra arguments for `bitbake-setup update` (default: `--update-bb-conf yes`)
+
+|`JQ_BITBAKE_SETUP_FILTER_CORE`
+|`jq` filter injecting `BITBAKE_SETUP_FRAGMENTS` as `oe-fragments`
+
+|`JQ_BITBAKE_SETUP_FILTER_FOREIGN`
+|`jq` filter injecting `de.sigma-chemnitz.core`/`de.sigma-chemnitz.${PROJECT}` as local `sources` plus `BITBAKE_SETUP_FOREIGN_LAYERS` as `bb-layers`
+
+|`JQ_BITBAKE_SETUP_FILTER`
+|filter chain actually applied; defaults to `JQ_BITBAKE_SETUP_FILTER_CORE`, extend with `+=`
+|===
+
+Projects whose local layer is not itself derived from
+`de.sigma-chemnitz.core` (i.e. do not already list this layer and their own
+`de.sigma-chemnitz.${PROJECT}` layer as local sources in their
+`*.conf.json`) should append `${JQ_BITBAKE_SETUP_FILTER_FOREIGN}` to
+`JQ_BITBAKE_SETUP_FILTER`.
+
+=== Full example
+
+A downstream project consuming this layer has a top-level `Makefile`
+(location depends on the project's layout) that provides a complete,
+real-world example: it sets `PROJECT`,
+`MACHINE`, `META_SIGMA_DIR`, `BITBAKE_SETUP_CONF` and
+`BITBAKE_SETUP_VARIANT`, includes this fragment, then extends
+`BITBAKE_SETUP_FRAGMENTS`/`BITBAKE_SETUP_INIT_CHOICES` and
+`JQ_BITBAKE_SETUP_FILTER` (adding `JQ_BITBAKE_SETUP_FILTER_FOREIGN` plus a
+path-rewrite for layers checked out under a shared BSP tree).
+
+Typical invocation once configured:
+
+[source,sh]
+----
+make bitbake-setup-init                 # create ${BITBAKE_SETUP_BUILDS_DIR}/${BITBAKE_SETUP_VARIANT}
+make bitbake-setup-update               # update layers/sources afterwards
+make info                               # show effective CONF/VARIANT
+make clean                              # remove the whole build tree
+----
+
+=== `conf/fragments/`
+
+Fragment `.conf` files listed in `BITBAKE_SETUP_FRAGMENTS` (referenced as
+`de.sigma-chemnitz.core/<name>`, without the `.conf` suffix) live in
+`../conf/fragments/`:
+
+* `global-config` — soft-includes
+  `${HOME}/.config/openembedded/project-local.conf` and enables
+  `BB_VERBOSE_LOGS`.
+* `sstate-server` — inherits the `sstate-server` bbclass.
+* `emit-buildvars` — inherits `elito-emit-buildvars`; only pulled in when
+  `CI` is unset.
+* `ci-local` — soft-includes a local `local-local.conf`.
